@@ -99,6 +99,24 @@ class ServerSetupTests(unittest.TestCase):
             config = json.loads((root / 'runtime/backup.json').read_text())
             self.assertNotIn(str(root / 'secrets'), config['private_includes'])
 
+    def test_partial_stop_failure_still_attempts_service_recovery(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'data').mkdir()
+            (root / 'runtime').mkdir()
+            (root / 'data/studio.sqlite3').touch()
+            with patch.object(setup, 'resources'), patch.object(setup, 'wait_health'), \
+                 patch.object(setup, 'dc', side_effect=[RuntimeError('partial stop'), '']) as dc:
+                with self.assertRaisesRegex(RuntimeError, 'partial stop'):
+                    setup.backup(root, {})
+            self.assertEqual(dc.call_args_list[-1].args[1], 'up')
+
+    @unittest.skipIf(os.name == 'nt', 'Linux owner/mode semantics')
+    def test_root_timer_cannot_run_under_writable_ancestor(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaisesRegex(ValueError, 'root-owned'):
+                setup.trusted_parent(Path(td) / 'install')
+
     def test_disk_budget_reserves_restore_and_migration_space(self):
         meminfo = 'MemTotal: 8388608 kB\nMemAvailable: 6291456 kB\n'
         with tempfile.TemporaryDirectory() as td:
@@ -107,6 +125,39 @@ class ServerSetupTests(unittest.TestCase):
                  patch.object(setup.shutil, 'disk_usage', return_value=Mock(free=2*1024**3)):
                 with self.assertRaisesRegex(ValueError, 'Insufficient free disk'):
                     setup.resources(root)
+
+    def test_upgrade_rejects_failed_candidate_before_backup_pause(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'runtime').mkdir()
+            state = {'phase': 'ready', 'port': 8001, 'image': 'old', 'commit': 'a'*40}
+            args = Mock(image=setup.REPOSITORY + '@sha256:' + 'b'*64, commit='c'*40)
+            with patch.object(setup, 'run', side_effect=RuntimeError('candidate rejected')), \
+                 patch.object(setup, 'backup') as backup:
+                with self.assertRaisesRegex(RuntimeError, 'candidate rejected'):
+                    setup.upgrade(root, state, args)
+            backup.assert_not_called()
+            self.assertEqual(state['image'], 'old')
+            self.assertFalse((root / 'installation.json').exists())
+
+    def test_upgrade_stages_then_backs_up_then_promotes(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / 'runtime').mkdir()
+            state = {'phase': 'ready', 'port': 8001, 'image': 'old', 'commit': 'a'*40}
+            args = Mock(image=setup.REPOSITORY + '@sha256:' + 'b'*64, commit='c'*40)
+            events = []
+            def command(*values):
+                events.append('promote' if '--execute' in values else 'stage')
+                return json.dumps({'status': 'deployed'})
+            def backup(*values):
+                events.append('backup')
+                return {'restore_verified': True}
+            with patch.object(setup, 'run', side_effect=command), patch.object(setup, 'backup', side_effect=backup), \
+                 patch.object(setup, 'health', return_value={'healthy': True}):
+                self.assertEqual(setup.upgrade(root, state, args)['status'], 'deployed')
+            self.assertEqual(events, ['stage', 'backup', 'promote'])
+            self.assertEqual(json.loads((root / 'installation.json').read_text())['commit'], 'c'*40)
 
     @unittest.skipIf(os.name == 'nt', 'Git archive test runs on Linux')
     def test_archive_excludes_ignored_secrets_and_rejects_symlinks(self):
@@ -131,6 +182,34 @@ class ServerSetupTests(unittest.TestCase):
             git('commit', '-m', 'unsafe link')
             with self.assertRaisesRegex(ValueError, 'unsafe entries'):
                 setup.archive_source(source, parent / 'unsafe')
+
+    @unittest.skipIf(os.name == 'nt', 'Linux Git index permissions')
+    def test_git_inspection_never_refreshes_index_under_root_umask(self):
+        with tempfile.TemporaryDirectory() as td:
+            source = Path(td)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(source), *args], stderr=subprocess.PIPE, text=True).strip()
+            git('init')
+            git('config', 'user.email', 'test@example.invalid')
+            git('config', 'user.name', 'Installer test')
+            for name in ('Dockerfile', 'scripts/bootstrap_knowledge.py', 'scripts/promote_release.py',
+                         'deploy/setup_server.sh', 'deploy/requirements-server.lock'):
+                path = source / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('test fixture')
+            git('add', '.')
+            git('commit', '-m', 'fixture')
+            index = source / '.git/index'
+            index.chmod(0o644)
+            before, mode = index.read_bytes(), index.stat().st_mode
+            os.utime(source / 'Dockerfile', (1700000000, 1700000000))
+            mask = os.umask(0o077)
+            try:
+                self.assertEqual(setup.source_revision(source), git('rev-parse', 'HEAD'))
+            finally:
+                os.umask(mask)
+            self.assertEqual(index.read_bytes(), before)
+            self.assertEqual(index.stat().st_mode, mode)
 
     @unittest.skipIf(os.name == 'nt', 'Linux path parser')
     def test_mutation_defaults_to_plan_and_rejects_unpinned_upgrade(self):

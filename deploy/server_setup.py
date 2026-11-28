@@ -52,6 +52,10 @@ def save(path, value):
     atomic(path, json.dumps(value, indent=2) + '\n')
 
 
+def notice(message):
+    print('[Chess Studio] ' + message, file=sys.stderr, flush=True)
+
+
 def os_info():
     values = {}
     for line in Path('/etc/os-release').read_text().splitlines():
@@ -273,10 +277,10 @@ def wait_health(root, state):
     raise RuntimeError('Startup/HTTPS did not pass. Data retained; fix the cause and rerun install. No success was recorded.')
 
 
-def archive_source(source, destination):
+def archive_source(source, destination, revision='HEAD'):
     # Only tracked Git content, never the checkout's .env / keys / private DB.
     archive = destination.parent / 'source.tar'
-    run('git', '-c', 'safe.directory=' + str(source), '-C', source, 'archive', '--format=tar', '-o', archive, 'HEAD')
+    run('git', '-c', 'safe.directory=' + str(source), '-C', source, 'archive', '--format=tar', '-o', archive, revision)
     destination.mkdir(mode=0o700)
     try:
         with tarfile.open(archive) as tar:
@@ -329,11 +333,14 @@ def install(args, state, commit, profile):
         stage = root / 'source.pending'
         if stage.exists():
             raise ValueError('Interrupted source snapshot exists. Inspect source.pending before retrying; no files were deleted.')
-        archive_source(args.source.resolve(), stage)
+        notice('Creating a private snapshot of the verified source commit.')
+        archive_source(args.source.resolve(), stage, commit)
         stage.rename(root / 'source')
+    notice('Preparing isolated backup/release tools.')
     python = configure_tools(root)
     image = state.get('image')
     if not image:
+        notice('Building the application image. Existing deployments are not modified.')
         tag = 'chess-studio:source-' + commit
         run('docker', 'build', '--build-arg', 'APP_REVISION=' + commit, '-t', tag, root / 'source', visible=True)
         info = json.loads(run('docker', 'image', 'inspect', tag))[0]
@@ -362,6 +369,7 @@ def install(args, state, commit, profile):
                '  reverse_proxy studio:8001\n}\n')
     dc(root, 'config', '--quiet')
     if state['phase'] != 'initialized':
+        notice('Importing local chess knowledge; this step can be resumed.')
         # Explicit import is resumable; never run alongside application writers.
         dc(root, 'stop', '-t', '35', *SERVICES)
         run('docker', 'run', '--rm', '--network', 'none', '--memory', '1024m', '--cpus', '1',
@@ -370,6 +378,7 @@ def install(args, state, commit, profile):
             'python', 'scripts/bootstrap_knowledge.py', visible=True)
         state['phase'] = 'initialized'
         save(root / 'installation.json', state)
+    notice('Starting services and checking readiness.')
     dc(root, 'up', '-d', '--no-build', '--wait', '--wait-timeout', '180', visible=True)
     result = wait_health(root, state)
     key = root / 'secrets/backup-key'
@@ -405,8 +414,9 @@ def backup(root, state):
            'key_file': str(root / 'secrets/backup-key'), 'output_directory': str(root / 'backups')}
     path = root / 'runtime/backup.json'
     save(path, cfg)
-    dc(root, 'stop', '-t', '35', *SERVICES)
     try:
+        notice('Pausing application writers for an encrypted backup and isolated restore drill.')
+        dc(root, 'stop', '-t', '35', *SERVICES)
         result = json.loads(run(python, root / 'source/scripts/encrypted_backup.py', 'run', '--config', path))
         return {'encrypted': True, 'restore_verified': result['restore_drill']['verified'], 'file': result['file'],
                 'offsite_uploaded': False}
@@ -440,7 +450,6 @@ def upgrade(root, state, args):
         raise ValueError('Finish installation before upgrading.')
     # Capture all extra local databases as well as the release tool's mandatory
     # Studio/knowledge backup. Both perform real decryption/restore verification.
-    receipt = backup(root, state)
     cfg = {'repository': REPOSITORY, 'compose': str(root / 'runtime/compose.yaml'),
            'release_directory': str(root / 'releases'), 'services': SERVICES,
            'health_url': f'http://127.0.0.1:{state["port"]}/health',
@@ -448,6 +457,11 @@ def upgrade(root, state, args):
                       'output_directory': str(root / 'backups'), 'private_includes': [str(root / 'installation.json')]}}
     path = root / 'runtime/release.json'
     save(path, cfg)
+    notice('Pulling the pinned candidate and testing migrations before any maintenance pause.')
+    run(root / 'tools/bin/python', root / 'source/scripts/promote_release.py',
+        '--config', path, '--image', args.image, '--commit', args.commit, '--stage-only')
+    receipt = backup(root, state)
+    notice('Promoting all application services with verified backup and guarded rollback.')
     output = json.loads(run(root / 'tools/bin/python', root / 'source/scripts/promote_release.py',
                             '--config', path, '--image', args.image, '--commit', args.commit, '--execute'))
     state['image'], state['commit'] = args.image, args.commit
@@ -529,11 +543,19 @@ def main(argv=None):
             return {'phase': state['phase'], 'healthy': False, 'action': 'Resume the original install command.'}
         return {'phase': state['phase'], 'commit': state['commit'], **health(root, state)}
     if not args.apply or args.command == 'check':
+        steps = {
+            'backup': ['pause writers', 'consistent SQLite snapshots', 'AES-256-GCM encryption', 'isolated restore drill', 'recover services'],
+            'upgrade': ['pull configured GHCR digest', 'check source label and staged migrations', 'full encrypted backup',
+                        'coordinated release with verified backup', 'health checks and guarded code rollback'],
+            'rollback': ['full encrypted backup', 'verify previous image can enforce MFA', 'restore previous code',
+                         'preserve current databases', 'health checks'],
+            'admin': ['promote this existing registered account explicitly: ' + str(args.email)]
+        }.get(args.command, ['private source snapshot', 'source-pinned Docker build', 'resumable local knowledge import',
+                             'coordinated services and health checks', 'encrypted backup + restore drill', 'daily backup timer'])
         return {'plan_only': True, 'host_changed': False, 'command': args.command, 'os': [distro, version],
                 'root': str(root), 'source_commit': commit, 'managed_installation': bool(state), 'profile': profile,
-                'visibility': 'public HTTPS' if args.domain else 'SSH tunnel / loopback only',
-                'steps': ['private source snapshot', 'source-pinned Docker build', 'resumable local knowledge import',
-                          'coordinated services and health checks', 'encrypted backup + restore drill', 'daily backup timer']}
+                'visibility': 'public HTTPS' if (state['domain'] if state else args.domain) else 'SSH tunnel / loopback only',
+                'steps': steps}
     if os.geteuid() != 0:
         raise ValueError('Use sudo for --apply. Docker group access is not created automatically.')
     # Global lock is outside the managed root so even initial creation is serialized.
