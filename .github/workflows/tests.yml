@@ -22,7 +22,8 @@ jobs:
           sudo bash deploy/setup_server.sh host-deps --apply
           test "$before" = "$(sudo systemctl show docker --property=ExecMainStartTimestampMonotonic --value)"
           test "$ssh_config" = "$(sudo sha256sum /etc/ssh/sshd_config)"
-      - run: python -m pip install --only-binary=:all: -r deploy/requirements-server.lock
+      - run: |
+          python -m pip install --only-binary=:all: -r deploy/requirements-server.lock
       - name: Verify host tools on Python 3.10 and 3.12
         env:
           PYTHONPATH: .:tests
