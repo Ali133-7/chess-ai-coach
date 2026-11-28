@@ -25,7 +25,7 @@ jobs:
           - group: analysis-and-adaptation
             modules: test_analysis_runtime test_analysis_engine test_adaptive_grounding
           - group: reliability-and-security
-            modules: test_account_security test_reliability_analysis test_encrypted_backup test_release_promotion
+            modules: test_account_security test_reliability_analysis test_encrypted_backup test_release_promotion test_server_setup
     env:
       PYTHONPATH: .:tests
       STUDIO_DB: /tmp/chess-ci/studio.sqlite3
@@ -97,13 +97,19 @@ jobs:
           retention-days: 7
   release-readiness:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -r requirements.lock
+      - name: Lint server shell entry and smoke test
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          bash -n deploy/setup_server.sh tests/smoke_server_setup.sh
+          shellcheck deploy/setup_server.sh tests/smoke_server_setup.sh
       - name: Build source-pinned candidate image
         run: docker build --build-arg "APP_REVISION=$GITHUB_SHA" -t chess-candidate:ci .
       - name: Verify real image startup and isolated additive migration
@@ -111,6 +117,8 @@ jobs:
           mkdir -p /tmp/chess-release-seed /tmp/chess-release-stage
           docker run --rm --network none --mount type=bind,src=/tmp/chess-release-seed,dst=/studio-data chess-candidate:ci python -c "from studio.app import start; start()"
           python -c "from pathlib import Path; from scripts.promote_release import stage; print(stage('chess-candidate:ci',{'studio':'/tmp/chess-release-seed/studio.sqlite3','knowledge':'/tmp/chess-release-seed/knowledge.sqlite3'},Path('/tmp/chess-release-stage')))"
+      - name: Verify managed server install without altering host packages or firewall
+        run: bash tests/smoke_server_setup.sh
   load-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 8
