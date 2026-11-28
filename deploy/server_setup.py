@@ -109,7 +109,7 @@ def source_revision(source):
     source = source.resolve(strict=True)
     # sudo normally reads a checkout owned by the invoking operator. Trust only
     # this explicit path for these read-only calls, never global safe.directory=*.
-    git = ['git', '-c', 'safe.directory=' + str(source), '-C', source]
+    git = ['git', '--no-optional-locks', '-c', 'safe.directory=' + str(source), '-C', source]
     if run(*git, 'rev-parse', '--show-toplevel') != str(source):
         raise ValueError('--source must be the checkout root.')
     if run(*git, 'status', '--porcelain', '--untracked-files=normal'):
@@ -497,6 +497,7 @@ def main(argv=None):
         raise ValueError('Linux and Python 3.10+ are required.')
     distro, version = os_info()
     root = args.root
+    trusted_parent(root)
     state = managed_state(root) if root.exists() and any(root.iterdir()) else None
     if args.command in ('status', 'backup', 'upgrade', 'rollback', 'admin') and not state:
         raise ValueError('This command requires an installation managed by this script.')

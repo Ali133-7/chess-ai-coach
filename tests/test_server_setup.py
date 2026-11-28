@@ -64,7 +64,7 @@ class ServerSetupTests(unittest.TestCase):
     def test_existing_install_rerun_never_rebuilds_or_rewrites(self):
         args = Mock(root=Path('/opt/chess-test'), port=8001, domain='')
         state = {'commit': 'a'*40, 'port': 8001, 'domain': '', 'phase': 'ready'}
-        with patch.object(setup, 'health', return_value={'healthy': True}), \
+        with patch.object(setup, 'trusted_parent'), patch.object(setup, 'health', return_value={'healthy': True}), \
              patch.object(setup, 'run') as run, patch.object(setup, 'atomic') as atomic:
             self.assertTrue(setup.install(args, state, 'a'*40, {})['healthy'])
         run.assert_not_called()

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Destructive only to this ephemeral CI project's containers; never run on production.
 set -Eeuo pipefail
-root=/opt/chess-installer-ci
+root=/var/lib/chess-installer-ci
 [[ ${GITHUB_ACTIONS:-} == true && ${RUNNER_OS:-} == Linux ]] || { echo 'CI-only smoke test'; exit 1; }
 [[ ! -e $root ]] || { echo 'Refusing an existing CI installation'; exit 1; }
 cleanup() {
@@ -22,7 +22,7 @@ PY
 sudo python3 - <<'PY'
 from pathlib import Path
 import hashlib,json,subprocess
-root=Path('/opt/chess-installer-ci')
+root=Path('/var/lib/chess-installer-ci')
 files=['runtime/.env','runtime/compose.yaml','installation.json']
 before={p:hashlib.sha256((root/p).read_bytes()).hexdigest() for p in files}
 before['containers']=subprocess.check_output(['docker','compose','-f',str(root/'runtime/compose.yaml'),'ps','-q'],text=True)
@@ -32,7 +32,7 @@ sudo bash deploy/setup_server.sh install --root "$root" --port 18769 --no-timers
 sudo python3 - <<'PY'
 from pathlib import Path
 import hashlib,json,sqlite3,subprocess
-root=Path('/opt/chess-installer-ci')
+root=Path('/var/lib/chess-installer-ci')
 before=json.loads(Path('/tmp/chess-installer-before.json').read_text())
 for p in ['runtime/.env','runtime/compose.yaml','installation.json']:
     assert hashlib.sha256((root/p).read_bytes()).hexdigest()==before[p],p
