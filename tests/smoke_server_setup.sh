@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix='chess-ci-proxy-') as td:
     public=temp/'public.Caddyfile'
     public.write_text('chess.example.com {\n encode zstd gzip\n header /health X-Chess-Installation "'+state['installation_id']+'"\n reverse_proxy studio:8001\n}\n')
     public.chmod(0o600)
-    setup.run('docker','run','--rm','--network','none','--mount',f'type=bind,src={temp},dst=/probe:ro',
+    setup.run('docker','run','--rm','--network','none','--mount',f'type=bind,src={temp},dst=/probe,readonly',
               proxy_image,'caddy','validate','--config','/probe/public.Caddyfile','--adapter','caddyfile')
     candidate=temp/'compose.yaml'
     candidate.write_text(setup.compose_text(root,state['image'],state['port'],state['project'],
@@ -77,10 +77,10 @@ with tempfile.TemporaryDirectory(prefix='chess-ci-proxy-') as td:
     try:
         setup.run('docker','run','-d','--name',app_name,'--network',network,
                   '-p','127.0.0.1:18771:8001','-e','FORWARDED_ALLOW_IPS='+address,
-                  '--mount',f'type=bind,src={temp},dst=/probe:ro',state['image'],
+                  '--mount',f'type=bind,src={temp},dst=/probe,readonly',state['image'],
                   'uvicorn','fixture:app','--app-dir','/probe','--host','0.0.0.0','--port','8001')
         setup.run('docker','run','-d','--name',proxy_name,'--network',network,'--ip',address,
-                  '-p','127.0.0.1:18770:80','--mount',f'type=bind,src={temp}/Caddyfile,dst=/etc/caddy/Caddyfile:ro',proxy_image)
+                  '-p','127.0.0.1:18770:80','--mount',f'type=bind,src={temp}/Caddyfile,dst=/etc/caddy/Caddyfile,readonly',proxy_image)
         def request(port):
             req=urllib.request.Request(f'http://127.0.0.1:{port}/',headers={'X-Forwarded-For':'198.51.100.123','X-Forwarded-Proto':'https'})
             with urllib.request.urlopen(req,timeout=3) as response:return json.load(response)
