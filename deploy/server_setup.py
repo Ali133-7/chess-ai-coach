@@ -166,6 +166,9 @@ def docker_ready():
     if endpoint != 'unix:///var/run/docker.sock':
         raise ValueError('Only the local rootful /var/run/docker.sock context is supported.')
     info = json.loads(run('docker', 'info', '--format', '{{json .}}'))
+    engine = re.match(r'^(\d+)\.', str(info.get('ServerVersion', '')))
+    if not engine or int(engine[1]) < 28:
+        raise ValueError('Docker Engine 28+ is required for loopback port isolation. Upgrade an older existing daemon in a planned maintenance window.')
     if info.get('OSType') != 'linux' or any('rootless' in x for x in info.get('SecurityOptions', [])):
         raise ValueError('A rootful Linux Docker engine is required.')
     if info.get('MemoryLimit') is False or info.get('CPUCfsQuota') is False:

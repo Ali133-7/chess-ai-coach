@@ -40,6 +40,13 @@ class ServerSetupTests(unittest.TestCase):
                 setup.docker_ready()
         run.assert_not_called()
 
+    def test_old_engine_cannot_claim_private_loopback_isolation(self):
+        with patch.object(setup.shutil, 'which', return_value='/usr/bin/docker'), \
+             patch.dict(os.environ, {'DOCKER_HOST': '', 'DOCKER_CONTEXT': ''}), \
+             patch.object(setup, 'run', side_effect=['unix:///var/run/docker.sock', json.dumps({'ServerVersion': '27.5.1'})]):
+            with self.assertRaisesRegex(ValueError, 'Engine 28'):
+                setup.docker_ready()
+
     @unittest.skipIf(os.name == 'nt', 'Linux socket binding semantics')
     def test_port_conflict_is_detected_without_killing_owner(self):
         with socket.socket() as listener:
