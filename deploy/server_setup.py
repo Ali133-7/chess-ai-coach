@@ -5,6 +5,7 @@ in a private venv for the existing encrypted-backup and release tools.
 """
 import argparse
 import hashlib
+import ipaddress
 import json
 import os
 import platform
@@ -203,7 +204,7 @@ def trusted_parent(root):
             raise ValueError('Installation root must be under root-owned, non-writable system directories, e.g. /opt/chess-studio.')
 
 
-def compose_text(root, image, port, project, domain='', proxy_image=''):
+def compose_text(root, image, port, project, domain='', proxy_image='', proxy_network='', proxy_ip=''):
     # JSON strings are also valid YAML strings, preventing interpolation/injection.
     quote = json.dumps
     chunks = [f'name: {project}\nservices:\n']
@@ -221,6 +222,9 @@ def compose_text(root, image, port, project, domain='', proxy_image=''):
                       '    security_opt: ["no-new-privileges:true"]\n    cap_drop: ["ALL"]\n'
                       f'    mem_limit: {memory}\n    cpus: {quote(cpus)}\n    pids_limit: 128\n'
                       '    logging:\n      driver: json-file\n      options: {max-size: "10m", max-file: "3"}\n')
+        if name == 'studio' and domain:
+            # Scope forwarded-header trust to this one proxy endpoint, not '*'.
+            chunks[-1] = chunks[-1].replace('      STUDIO_DB:', '      FORWARDED_ALLOW_IPS: ' + quote(proxy_ip) + '\n      STUDIO_DB:', 1)
         if command:
             chunks.append(f'    command: {json.dumps(command)}\n')
             chunks.append('    depends_on:\n      studio: {condition: service_healthy}\n')
@@ -232,12 +236,36 @@ def compose_text(root, image, port, project, domain='', proxy_image=''):
     if domain:
         chunks.append(f'  proxy:\n    image: {proxy_image}\n    pull_policy: never\n    restart: unless-stopped\n'
                       '    ports: ["80:80", "443:443"]\n'
+                      f'    networks:\n      default:\n        ipv4_address: {quote(proxy_ip)}\n'
                       f'    volumes:\n      - {quote(str(root / "runtime/Caddyfile") + ":/etc/caddy/Caddyfile:ro")}\n'
                       f'      - {quote(str(root / "tls") + ":/data")}\n'
                       '    mem_limit: 192m\n    cpus: "0.25"\n    pids_limit: 64\n'
                       '    security_opt: ["no-new-privileges:true"]\n'
                       '    logging:\n      driver: json-file\n      options: {max-size: "10m", max-file: "3"}\n')
+        chunks.append('networks:\n  default:\n    external: true\n    name: ' + quote(proxy_network) + '\n')
     return ''.join(chunks)
+
+
+def ensure_proxy_network(root, state):
+    """Let Docker allocate a non-overlapping subnet; reserve one stable proxy IP."""
+    name = state['project'] + '-web'
+    existing = run('docker', 'network', 'ls', '-q', '--filter', 'name=^' + name + '$')
+    if not existing:
+        run('docker', 'network', 'create', '--label', 'com.docker.compose.project=' + state['project'],
+            '--label', 'org.chessstudio.installation=' + state['installation_id'], name)
+    info = json.loads(run('docker', 'network', 'inspect', name))[0]
+    if info.get('Labels', {}).get('org.chessstudio.installation') != state['installation_id']:
+        raise ValueError('Proxy network belongs to another deployment; refusing to adopt it.')
+    networks = [ipaddress.ip_network(x['Subnet']) for x in info['IPAM']['Config'] if x.get('Subnet')]
+    network = next((x for x in networks if x.version == 4), None)
+    if network is None or network.num_addresses < 16:
+        raise ValueError('Proxy network needs a usable Docker-allocated IPv4 subnet.')
+    address = str(network.broadcast_address - 1)
+    if state.get('proxy_ip') and state['proxy_ip'] != address:
+        raise ValueError('Managed proxy network changed. Reconcile the proxy address before restarting.')
+    state.update(proxy_network=name, proxy_ip=address)
+    save(root / 'installation.json', state)
+    return name, address
 
 
 def dc(root, *args, **kwargs):
@@ -354,6 +382,7 @@ def install(args, state, commit, profile):
         run('docker', 'pull', 'caddy:2', visible=True)
         proxy = state['proxy_image'] = json.loads(run('docker', 'image', 'inspect', 'caddy:2'))[0]['Id']
         save(root / 'installation.json', state)
+    network, proxy_ip = ensure_proxy_network(root, state) if args.domain else ('', '')
     env = root / 'runtime/.env'
     if not env.exists():
         content = (root / 'source/.env.example').read_text()
@@ -362,7 +391,7 @@ def install(args, state, commit, profile):
         atomic(env, content)
     compose = root / 'runtime/compose.yaml'
     if not compose.exists():
-        atomic(compose, compose_text(root, image, args.port, state['project'], args.domain, proxy))
+        atomic(compose, compose_text(root, image, args.port, state['project'], args.domain, proxy, network, proxy_ip))
     if args.domain and not (root / 'runtime/Caddyfile').exists():
         atomic(root / 'runtime/Caddyfile', args.domain + ' {\n  encode zstd gzip\n'
                '  header /health X-Chess-Installation "' + state['installation_id'] + '"\n'

@@ -83,6 +83,22 @@ class ServerSetupTests(unittest.TestCase):
         self.assertEqual(updated.count('cap_drop: ["ALL"]'), 4)
         self.assertIn('service_healthy', updated)
 
+    def test_public_proxy_trust_is_limited_to_one_managed_static_address(self):
+        source = setup.compose_text(Path('/opt/chess-test'), 'sha256:'+'a'*64, 18001, 'chess-test',
+                                    'chess.example.com', 'sha256:'+'b'*64, 'chess-test-web', '172.30.255.254')
+        self.assertIn('FORWARDED_ALLOW_IPS: "172.30.255.254"', source)
+        self.assertIn('ipv4_address: "172.30.255.254"', source)
+        self.assertNotIn('FORWARDED_ALLOW_IPS: "*"', source)
+        self.assertIn('external: true', source)
+
+    def test_proxy_network_cannot_adopt_a_foreign_network(self):
+        state = {'project': 'chess-test', 'installation_id': 'private-install-id'}
+        foreign = json.dumps([{'Labels': {'org.chessstudio.installation': 'another-installation'}}])
+        with patch.object(setup, 'run', side_effect=['network-exists', foreign]), patch.object(setup, 'save') as save:
+            with self.assertRaisesRegex(ValueError, 'another deployment'):
+                setup.ensure_proxy_network(Path('/opt/chess-test'), state)
+        save.assert_not_called()
+
     def test_failed_encrypted_backup_restarts_services_and_preserves_error(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

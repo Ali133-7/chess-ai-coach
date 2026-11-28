@@ -45,6 +45,60 @@ assert not (root/'source/.env').exists()
 PY
 sudo bash deploy/setup_server.sh backup --root "$root" --apply
 sudo bash deploy/setup_server.sh status --root "$root"
+# Test the actual public-proxy network and forwarded-header boundary without
+# requesting a public certificate or exposing test ports beyond loopback.
+sudo python3 - <<'PY'
+import json,sys,tempfile,time,urllib.request
+from pathlib import Path
+sys.path.insert(0,str(Path.cwd()))
+from deploy import server_setup as setup
+root=Path('/var/lib/chess-installer-ci')
+state=setup.managed_state(root)
+network,address=setup.ensure_proxy_network(root,state)
+app_name='chess-ci-proxy-app'
+proxy_name='chess-ci-proxy-front'
+for port in (18770,18771): setup.available_port(port)
+setup.run('docker','pull','caddy:2')
+proxy_image=json.loads(setup.run('docker','image','inspect','caddy:2'))[0]['Id']
+with tempfile.TemporaryDirectory(prefix='chess-ci-proxy-') as td:
+    temp=Path(td)
+    (temp/'fixture.py').write_text('from fastapi import FastAPI,Request\napp=FastAPI()\n@app.get("/")\ndef ip(request:Request):return {"ip":request.client.host,"scheme":request.url.scheme}\n')
+    (temp/'Caddyfile').write_text(':80 {\n reverse_proxy '+app_name+':8001\n}\n')
+    (temp/'Caddyfile').chmod(0o600)
+    public=temp/'public.Caddyfile'
+    public.write_text('chess.example.com {\n encode zstd gzip\n header /health X-Chess-Installation "'+state['installation_id']+'"\n reverse_proxy studio:8001\n}\n')
+    public.chmod(0o600)
+    setup.run('docker','run','--rm','--network','none','--mount',f'type=bind,src={temp},dst=/probe:ro',
+              proxy_image,'caddy','validate','--config','/probe/public.Caddyfile','--adapter','caddyfile')
+    candidate=temp/'compose.yaml'
+    candidate.write_text(setup.compose_text(root,state['image'],state['port'],state['project'],
+                          'chess.example.com',proxy_image,network,address))
+    setup.run('docker','compose','-f',candidate,'config','--quiet')
+    try:
+        setup.run('docker','run','-d','--name',app_name,'--network',network,
+                  '-p','127.0.0.1:18771:8001','-e','FORWARDED_ALLOW_IPS='+address,
+                  '--mount',f'type=bind,src={temp},dst=/probe:ro',state['image'],
+                  'uvicorn','fixture:app','--app-dir','/probe','--host','0.0.0.0','--port','8001')
+        setup.run('docker','run','-d','--name',proxy_name,'--network',network,'--ip',address,
+                  '-p','127.0.0.1:18770:80','--mount',f'type=bind,src={temp}/Caddyfile,dst=/etc/caddy/Caddyfile:ro',proxy_image)
+        def request(port):
+            req=urllib.request.Request(f'http://127.0.0.1:{port}/',headers={'X-Forwarded-For':'198.51.100.123','X-Forwarded-Proto':'https'})
+            with urllib.request.urlopen(req,timeout=3) as response:return json.load(response)
+        for attempt in range(30):
+            try:
+                direct,proxied=request(18771),request(18770)
+                break
+            except OSError:time.sleep(1)
+        else:raise RuntimeError('Proxy probe did not start')
+        assert direct['ip']!='198.51.100.123' and direct['scheme']=='http',direct
+        assert proxied['ip'] not in ('198.51.100.123',address),proxied
+        assert proxied['scheme']=='http',proxied
+        print('PROXY_SMOKE_PASSED: genuine visitor address, scoped proxy trust, forged forwarding rejected')
+    finally:
+        for name in (proxy_name,app_name):
+            try:setup.run('docker','rm','-f',name)
+            except Exception:pass
+PY
 # A source checkout is not an install target, and existing listeners are never killed.
 if sudo bash deploy/setup_server.sh install --root "$PWD" --apply; then
   echo 'ERROR: unmanaged source directory was accepted'; exit 1
