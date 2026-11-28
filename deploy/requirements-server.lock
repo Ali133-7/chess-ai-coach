@@ -1,4 +1,5 @@
 # Only the host backup/release tool; app dependencies remain inside Docker.
 cffi==2.1.1
 cryptography==50.0.2
-pycparser==3.12
+pycparser==3.11; python_version < '3.11'
+pycparser==3.12; python_version >= '3.11'
