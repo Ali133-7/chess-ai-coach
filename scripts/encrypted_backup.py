@@ -14,7 +14,12 @@ def private_key(path):
  if len(key)!=32:raise ValueError('Backup key must contain exactly 32 random bytes')
  return key
 def digest(path):
- with Path(path).open('rb') as f:return hashlib.file_digest(f,'sha256').hexdigest()
+ with Path(path).open('rb') as f:
+  if getattr(hashlib,'file_digest',None):return hashlib.file_digest(f,'sha256').hexdigest()
+  # Ubuntu 22.04's host Python is 3.10; file_digest was added in 3.11.
+  result=hashlib.sha256()
+  for chunk in iter(lambda:f.read(CHUNK),b''):result.update(chunk)
+  return result.hexdigest()
 def snapshot(source,dest):
  with closing(sqlite3.connect('file:'+str(Path(source).resolve())+'?mode=ro',uri=True)) as src,closing(sqlite3.connect(dest)) as dst:
   src.backup(dst,pages=256)

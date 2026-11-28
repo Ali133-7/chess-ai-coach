@@ -18,6 +18,12 @@ class BackupTests(unittest.TestCase):
   with closing(sqlite3.connect(target/'databases/studio.sqlite3')) as db:self.assertEqual(db.execute('SELECT value FROM user_data').fetchone()[0],'PRIVATE-USER-RECORD')
   self.assertEqual((target/'private/0/private/provider').read_text(),'PRIVATE-API-KEY')
   with self.assertRaises(FileExistsError):backup.restore(out,self.key,self.root)
+ def test_python310_digest_fallback_preserves_authenticated_roundtrip(self):
+  expected=backup.digest(self.db)
+  with patch.object(backup.hashlib,'file_digest',None,create=True):
+   self.assertEqual(backup.digest(self.db),expected)
+   out=self.root/'python310.enc';backup.create({'studio':self.db},[],out,self.key)
+   self.assertTrue(backup.restore(out,self.key)['verified'])
  def test_tampering_and_wrong_key_fail_before_extraction(self):
   out=self.root/'backup.enc';backup.create({'studio':self.db},[],out,self.key);raw=bytearray(out.read_bytes());raw[35]^=1;out.write_bytes(raw)
   dest=self.root/'must-not-exist'
