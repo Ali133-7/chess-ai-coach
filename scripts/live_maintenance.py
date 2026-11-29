@@ -16,9 +16,10 @@ def enter(database):
     database=Path(database)
     if not database.exists():return None
     with sqlite3.connect(database,timeout=15) as db:
-        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='arena_games'").fetchone():return None
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE name='app_config'").fetchone():return None
         db.execute('BEGIN IMMEDIATE')
-        if db.execute("SELECT 1 FROM arena_games WHERE status='active' LIMIT 1").fetchone():
+        has_arena=db.execute("SELECT 1 FROM sqlite_master WHERE name='arena_games'").fetchone()
+        if has_arena and db.execute("SELECT 1 FROM arena_games WHERE status='active' LIMIT 1").fetchone():
             raise LiveGamesBusy('Live games are active; maintenance was deferred without stopping services / توجد مباريات حية؛ أُجّلت الصيانة')
         value=str(int(time.time()*1000)+7200000)+':'+secrets.token_hex(16)
         old=db.execute('SELECT value FROM app_config WHERE key=?',(KEY,)).fetchone()
