@@ -6,11 +6,11 @@
  const escape=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
  const colour=side=>text(side==='white'?'الأبيض':'الأسود',side==='white'?'White':'Black');
  const same=(a,b)=>!!String(a||'').trim()&&String(a).trim().toLowerCase()===String(b||'').trim().toLowerCase();
- function sideFor(game,username){return same(game.white,username)?'white':same(game.black,username)?'black':null;}
+ function sideFor(game,username){return ['white','black'].includes(game.owner_color)?game.owner_color:same(game.white,username)?'white':same(game.black,username)?'black':null;}
  function score(result,side){return result==='1/2-1/2'?'½':result==='1-0'?(side==='white'?'1':'0'):result==='0-1'?(side==='black'?'1':'0'):'';}
  function row(game,side,username){
   const value=score(game.result,side),title=String(game[side+'_title']||'').trim();
-  return `<div class="match-player" data-side="${side}" data-no-i18n><span class="match-piece" aria-hidden="true">♟</span><div class="match-identity"><div class="match-name-line">${title?`<span class="match-title" dir="ltr">${escape(title)}</span>`:''}<bdi class="match-name" dir="auto">${escape(game[side]||text('لاعب غير مسمّى','Unnamed player'))}</bdi><span class="match-you" ${same(game[side],username)?'':'hidden'}>${text('أنت','You')}</span></div><div class="match-labels"><span class="match-color">${colour(side)}</span><span class="match-turn" hidden>${text('صاحب الدور','To move')}</span></div></div>${value?`<span class="match-score" dir="ltr" aria-label="${text('النتيجة المسجلة','Recorded score')}: ${value}">${value}</span>`:''}</div>`;
+  return `<div class="match-player" data-side="${side}" data-no-i18n><span class="match-piece" aria-hidden="true">♟</span><div class="match-identity"><div class="match-name-line">${title?`<span class="match-title" dir="ltr">${escape(title)}</span>`:''}<bdi class="match-name" dir="auto">${escape(game[side]||text('لاعب غير مسمّى','Unnamed player'))}</bdi><span class="match-you" ${sideFor(game,username)===side?'':'hidden'}>${text('أنت','You')}</span></div><div class="match-labels"><span class="match-color">${colour(side)}</span><span class="match-turn" hidden>${text('صاحب الدور','To move')}</span></div></div>${value?`<span class="match-score" dir="ltr" aria-label="${text('النتيجة المسجلة','Recorded score')}: ${value}">${value}</span>`:''}</div>`;
  }
  function card(game,username){return `<div class="match-pair">${row(game,'white',username)}${row(game,'black',username)}</div>`;}
  function board(board,game,{orientation='white',fen='',username='',finished=false}={}){

@@ -49,6 +49,7 @@
   el('groq-turn').classList.toggle('is-thinking',P.busy||g.state==='thinking');
   el('groq-retry').hidden=g.state!=='ai_turn'||P.busy;
   el('groq-resign').disabled=P.busy||g.state==='finished';
+  if(el('training-archive'))el('training-archive').hidden=g.state!=='finished'||!g.result;
   el('groq-moves').innerHTML=g.moves.length?g.moves.map((m,i)=>`<button type="button" class="${P.coachPly===i+1?'active':''}" data-coach-ply="${i+1}" aria-label="شرح النقلة ${i+1}: ${esc(m.san)}">${i%2===0?`<b>${Math.floor(i/2)+1}.</b> `:''}${esc(m.san)}</button>`).join(''):'<p class="muted">ستظهر النقلات هنا. اضغط نقلة لشرحها.</p>';
   el('groq-result').hidden=!g.result;el('groq-result').textContent=g.result?'النتيجة: '+g.result:'';
   el('training-preview-controls').hidden=!preview;
@@ -133,6 +134,7 @@
   if(owner()===uid&&P.game?.state==='ai_turn')await ai();
  });
  el('groq-retry').addEventListener('click',ai);
+ el('training-archive')?.addEventListener('click',async()=>{if(!P.game||P.game.state!=='finished')return;try{const saved=await request('/play/games/'+P.game.id+'/archive',{method:'POST',body:{}});switchView('games');await openGame(saved.game_id);}catch(error){note(error.message,true);}});
  el('groq-flip').addEventListener('click',()=>{P.flip=!P.flip;render();});
  el('groq-resign').addEventListener('click',async()=>{
   if(P.busy||!P.game||!confirm('هل تريد إنهاء هذه المباراة بالاستسلام؟'))return;

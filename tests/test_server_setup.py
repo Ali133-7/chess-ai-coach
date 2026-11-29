@@ -216,7 +216,8 @@ class ServerSetupTests(unittest.TestCase):
             git('config', 'user.email', 'test@example.invalid')
             git('config', 'user.name', 'Installer test')
             for name in ('Dockerfile', 'scripts/bootstrap_knowledge.py', 'scripts/promote_release.py',
-                         'deploy/setup_server.sh', 'deploy/requirements-server.lock'):
+                         'deploy/setup_server.sh', 'deploy/requirements-server.lock','scripts/live_maintenance.py',
+                         'studio/arena.py','studio/local_assessment.py','studio/local_table.py'):
                 path = source / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('test fixture')

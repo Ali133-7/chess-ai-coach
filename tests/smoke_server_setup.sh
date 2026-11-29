@@ -62,8 +62,8 @@ setup.run('docker','pull','caddy:2')
 proxy_image=json.loads(setup.run('docker','image','inspect','caddy:2'))[0]['Id']
 with tempfile.TemporaryDirectory(prefix='chess-ci-proxy-') as td:
     temp=Path(td)
-    (temp/'fixture.py').write_text('from fastapi import FastAPI,Request\napp=FastAPI()\n@app.get("/")\ndef ip(request:Request):return {"ip":request.client.host,"scheme":request.url.scheme}\n')
-    (temp/'Caddyfile').write_text(':80 {\n reverse_proxy '+app_name+':8001\n}\n')
+    (temp/'fixture.py').write_text('import asyncio\nfrom fastapi import FastAPI,Request\nfrom starlette.responses import StreamingResponse\napp=FastAPI()\n@app.get("/")\ndef ip(request:Request):return {"ip":request.client.host,"scheme":request.url.scheme}\n@app.get("/api/arena/events")\nasync def events():\n async def feed():\n  for i in range(20):\n   yield "data: "+str(i)+" "+"x"*2048+"\\n\\n"\n   await asyncio.sleep(1)\n return StreamingResponse(feed(),media_type="text/event-stream")\n')
+    (temp/'Caddyfile').write_text(':80 {\n encode zstd gzip\n reverse_proxy '+app_name+':8001\n}\n')
     (temp/'Caddyfile').chmod(0o600)
     public=temp/'public.Caddyfile'
     public.write_text('chess.example.com {\n encode zstd gzip\n header /health X-Chess-Installation "'+state['installation_id']+'"\n reverse_proxy studio:8001\n}\n')
@@ -93,6 +93,19 @@ with tempfile.TemporaryDirectory(prefix='chess-ci-proxy-') as td:
         assert direct['ip']!='198.51.100.123' and direct['scheme']=='http',direct
         assert proxied['ip'] not in ('198.51.100.123',address),proxied
         assert proxied['scheme']=='http',proxied
+        import zlib
+        started=time.monotonic()
+        req=urllib.request.Request('http://127.0.0.1:18770/api/arena/events',headers={'Accept':'text/event-stream','Accept-Encoding':'gzip'})
+        with urllib.request.urlopen(req,timeout=5) as response:
+            decoder=zlib.decompressobj(16+zlib.MAX_WBITS) if response.headers.get('Content-Encoding')=='gzip' else None
+            received=b''
+            while b'\n\n' not in received:
+                chunk=response.read1(4096)
+                if not chunk:break
+                received+=decoder.decompress(chunk) if decoder else chunk
+            assert received.startswith(b'data: 0 '),received[:50]
+            assert time.monotonic()-started<3,'SSE was buffered behind the real proxy'
+        print('LIVE_STREAM_PROXY_PASSED: SSE flushes through the production compression/proxy configuration')
         print('PROXY_SMOKE_PASSED: genuine visitor address, scoped proxy trust, forged forwarding rejected')
     finally:
         for name in (proxy_name,app_name):

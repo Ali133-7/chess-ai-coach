@@ -9,6 +9,8 @@ from .store import connection,current_revision
 
 BAD={'weak','missed','mistake','blunder'}
 def own_color(game,username):
+ game=dict(game)
+ if game.get('owner_color') in ('white','black'):return game['owner_color']
  if username and game['white'].casefold()==username.casefold():return 'white'
  if username and game['black'].casefold()==username.casefold():return 'black'
  return None

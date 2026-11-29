@@ -50,6 +50,8 @@ async def security_headers(req:Request,call_next):
   except HTTPException as error:return JSONResponse({'detail':error.detail},status_code=error.status_code)
  if req.method in ('POST','PATCH','PUT','DELETE'):
   maximum=2*1024*1024+16384
+  native_api=req.url.path.startswith(('/api/arena/','/api/table/','/api/assessment'))
+  if native_api:maximum=8192
   if req.url.path.startswith(('/api/promotions/','/api/control/campaigns','/api/control/advertising')):maximum=64*1024
   length=req.headers.get('content-length','')
   if length and (len(length)>10 or not length.isascii() or not length.isdigit() or int(length)>maximum):return Response('Request too large',status_code=413)
@@ -64,6 +66,10 @@ async def security_headers(req:Request,call_next):
     from .ad_payload import validate_json
     try:validate_json(req._body)
     except (ValueError,UnicodeError,RecursionError):return JSONResponse({'detail':'Invalid or excessively nested advertising JSON'},status_code=400)
+  if native_api and req._body:
+   from .ad_payload import validate_json
+   try:validate_json(req._body)
+   except (ValueError,UnicodeError,RecursionError):return JSONResponse({'detail':'Invalid or excessively nested game JSON'},status_code=400)
  if req.method in ('POST','PATCH','PUT','DELETE'):
   origin=req.headers.get('origin')
   if origin:
@@ -102,7 +108,7 @@ def home(request:Request):
  return HTMLResponse(text,headers={'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','mode':'completed-games-only','version':'6-beta'}
+def health():return {'status':'ok','mode':'learning-and-platform-live-play','version':'7-native','release':os.getenv('STUDIO_RELEASE_SHA','development'),'live_transport':'sse'}
 
 class Register(BaseModel):
  email:str=Field(min_length=5,max_length=255)
@@ -160,6 +166,8 @@ async def auth(req:Request):
   provided=req.headers.get('X-CSRF-Token','')
   if not provided or not hmac.compare_digest(provided,row['csrf']):raise HTTPException(403,'رمز حماية الطلب مفقود')
  from .control_store import authorize
+ from .arena import assistance_guard
+ assistance_guard(row['id'],req.url.path)
  authorize(dict(row),req)
  return {**dict(row),'_session_hash':hashlib.sha256(token.encode()).hexdigest()}
 
@@ -207,7 +215,10 @@ def logout(request:Request,response:Response,user=Depends(auth)):
 
 @app.get('/api/me')
 def me(user=Depends(auth)):
+ from .arena import profile
+ with connection() as db:display_name=profile(db,user['id'])['display_name']
  return {'id':user['id'],'email':user['email'],'chess_username':user['chess_username'],
+  'display_name':display_name,
   'theme':user['theme'],'board_theme':user['board_theme'],'target_rating':user['target_rating'],
   'rating_format':user['rating_format'],'role':user['role'],'csrf':user['csrf'],
   'verified_chess_ownership':False,'notice':'اسم Chess.com يُربط عبر البيانات العامة ولا يثبت ملكية الحساب.'}
@@ -222,11 +233,17 @@ def settings(data:Settings,user=Depends(auth)):
       (username or None,data.theme,data.board_theme,data.target_rating,data.rating_format,user['id']))
   # On profile switch, old imported games must not silently masquerade as new account games.
   if old and old!=username:
-   db.execute('DELETE FROM games WHERE user_id=?',(user['id'],))
+   db.execute("DELETE FROM games WHERE user_id=? AND origin='chess.com'",(user['id'],))
    db.execute('DELETE FROM archive_months WHERE user_id=?',(user['id'],))
    db.execute('DELETE FROM ratings WHERE user_id=?',(user['id'],))
-   db.execute('DELETE FROM lesson_attempts WHERE user_id=?',(user['id'],))
-   db.execute('DELETE FROM lesson_solves WHERE user_id=?',(user['id'],))
+   if not db.execute("SELECT 1 FROM games WHERE user_id=? AND origin<>'chess.com' LIMIT 1",(user['id'],)).fetchone():
+    db.execute('DELETE FROM lesson_attempts WHERE user_id=?',(user['id'],))
+    db.execute('DELETE FROM lesson_solves WHERE user_id=?',(user['id'],))
+   else:
+    for item in course_outline(db,user['id']):
+     passed=int(item['required']>0 and item['solved']>=item['required'])
+     db.execute('UPDATE lesson_attempts SET passed=?,passed_at=CASE WHEN ? THEN passed_at ELSE NULL END WHERE user_id=? AND lesson_id=?',
+                (passed,passed,user['id'],item['id']))
    db.execute('DELETE FROM worker_state WHERE key=?',('sync_last_'+str(user['id']),))
  return {'ok':True,'username':username,'archive_reimport':'pending' if old!=username else 'unchanged'}
 
@@ -267,6 +284,8 @@ def delete_account(response:Response,user=Depends(auth)):
   uid=user['id']
   if any(db.execute('SELECT 1 FROM '+table+' WHERE user_id=? LIMIT 1',(uid,)).fetchone() for table in ('control_orders','control_play_purchases')):raise HTTPException(409,'Contact administration to resolve billing records before account deletion')
   for table in ('control_ad_dismissals','control_ad_deliveries','control_ad_events','control_usage','control_memberships'):db.execute('DELETE FROM '+table+' WHERE user_id=?',(uid,))
+  from .arena import close_account
+  close_account(db,uid)
   db.execute('DELETE FROM users WHERE id=?',(uid,))
  response.delete_cookie('studio_session',path='/');return {'ok':True}
 
@@ -277,7 +296,7 @@ def dashboard(user=Depends(auth),summary_only:bool=False):
   stat=db.execute("SELECT COUNT(*) total, SUM(stage='done') done, SUM(stage='running') running, SUM(stage='pending') pending FROM games WHERE user_id=?",(u,)).fetchone()
   counts={} if summary_only else game_analysis_counts(db,u)
   ratings=[dict(r) for r in db.execute('SELECT * FROM ratings WHERE user_id=?',(u,))]
-  history=[dict(r) for r in db.execute('''SELECT id,white,black,result,finished_at,stage,completed_positions,total_positions,url
+  history=[dict(r) for r in db.execute('''SELECT id,white,black,result,finished_at,stage,completed_positions,total_positions,url,origin,owner_color
       FROM games WHERE user_id=? ORDER BY finished_at DESC LIMIT 8''',(u,))]
   lesson_count=db.execute('SELECT COUNT(*) FROM lesson_attempts WHERE user_id=? AND passed=1',(u,)).fetchone()[0]
  return {'games':dict(stat),'grades':counts,'grade_labels':GRADE_LABELS,'grades_deferred':summary_only,'ratings':ratings,
@@ -301,13 +320,13 @@ def games(page:int=Query(1,ge=1,le=10000),limit:int=Query(20,ge=1,le=50),
  if grade!='all' and grade not in GRADE_LABELS:raise HTTPException(422,'تصنيف غير معروف')
  with connection() as db:
   where='g.user_id=?';args=[user['id']]
-  own=' AND ((lower(g.white)=lower(?) AND m.ply%2=1) OR (lower(g.black)=lower(?) AND m.ply%2=0))' if scope=='mine' else ''
+  own=" AND ((g.owner_color='white' AND m.ply%2=1) OR (g.owner_color='black' AND m.ply%2=0) OR (g.owner_color IS NULL AND ((lower(g.white)=lower(?) AND m.ply%2=1) OR (lower(g.black)=lower(?) AND m.ply%2=0))))" if scope=='mine' else ''
   if grade!='all':
    where+=' AND EXISTS(SELECT 1 FROM moves m WHERE m.game_id=g.id AND m.grade=?'+own+')'
    args.append(grade)
    if scope=='mine':args.extend([user['chess_username'] or '',user['chess_username'] or ''])
   total=db.execute('SELECT COUNT(*) FROM games g WHERE '+where,args).fetchone()[0]
-  rows=db.execute(f'''SELECT g.id,g.white,g.black,g.result,g.url,g.finished_at,g.stage,g.total_positions,g.completed_positions,
+  rows=db.execute(f'''SELECT g.id,g.white,g.black,g.result,g.url,g.finished_at,g.stage,g.total_positions,g.completed_positions,g.origin,g.owner_color,
        (SELECT COUNT(*) FROM moves m WHERE m.game_id=g.id AND m.grade=?) grade_count
        FROM games g WHERE {where} ORDER BY g.finished_at DESC LIMIT ? OFFSET ?''',
        [grade,*args,limit,(page-1)*limit]).fetchall()
@@ -350,11 +369,10 @@ def course(user=Depends(auth)):
   target=user['target_rating'];mode=user['rating_format']
   official=db.execute('SELECT rating FROM ratings WHERE user_id=? AND format=?',(user['id'],mode)).fetchone()
   current=official['rating'] if official else None
+  from .core import OWN_MOVE_SQL
   primary=db.execute('''SELECT grade,COUNT(*) n FROM moves m JOIN games g ON g.id=m.game_id JOIN users u ON u.id=g.user_id
      WHERE g.user_id=? AND grade IN ('blunder','mistake','missed','weak')
-     AND ((lower(g.white)=lower(u.chess_username) AND m.ply%2=1) OR
-          (lower(g.black)=lower(u.chess_username) AND m.ply%2=0))
-     GROUP BY grade ORDER BY n DESC LIMIT 1''',(user['id'],)).fetchone()
+     AND '''+OWN_MOVE_SQL+''' GROUP BY grade ORDER BY n DESC LIMIT 1''',(user['id'],)).fetchone()
  return {'lessons':items,'current_rating':current,'target_rating':target,'rating_format':mode,
    'improvement_focus':GRADE_LABELS.get(primary['grade']) if primary else None,
    'rating_gap':max(0,target-current) if current is not None else None,
@@ -601,3 +619,9 @@ from .account_security import install as _install_accounts
 _install_accounts(app,auth)
 from .performance import install as _install_performance
 _install_performance(app,admin)
+from .arena import install as _install_arena
+_install_arena(app,auth,ratelimit)
+from .local_assessment import install as _install_local_assessment
+_install_local_assessment(app,auth,ratelimit)
+from .local_table import install as _install_table
+_install_table(app,auth,ratelimit)

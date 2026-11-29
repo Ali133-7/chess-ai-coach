@@ -84,6 +84,10 @@ def grant(db,uid,pid,days,source,reference,*,expiry=None):
  db.execute('INSERT INTO control_memberships VALUES(?,?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET plan_id=excluded.plan_id,starts_at=excluded.starts_at,expires_at=excluded.expires_at,source=excluded.source,reference=excluded.reference,updated_at=excluded.updated_at',(uid,pid,start,end,source,reference,core.now()))
 
 def route_feature(path,method):
+ if path in ('/api/arena/queue','/api/arena/invites') and method=='POST':return 'play'
+ if path.startswith('/api/arena/invites/') and path.endswith('/join'):return 'play'
+ if path.startswith('/api/assessment'):return 'curriculum'
+ if path=='/api/table/games' and method=='POST':return 'play'
  if path.startswith('/api/control/') or path.startswith('/api/billing/') or path.startswith('/api/promotions/'):return None
  if path.startswith('/api/teacher/'):return 'ai_teacher' if method=='POST' else None
  if path=='/api/learning/followup' and method=='POST':return 'ai_plan'

@@ -6,6 +6,13 @@
  const names={K:'ملك أبيض',Q:'وزير أبيض',R:'قلعة بيضاء',B:'فيل أبيض',N:'حصان أبيض',P:'بيدق أبيض',k:'ملك أسود',q:'وزير أسود',r:'قلعة سوداء',b:'فيل أسود',n:'حصان أسود',p:'بيدق أسود'};
  const asset={K:'wK',Q:'wQ',R:'wR',B:'wB',N:'wN',P:'wP',k:'bK',q:'bQ',r:'bR',b:'bB',n:'bN',p:'bP'};
  const configs=new WeakMap(),animations=new WeakMap();
+ let legalTargetsVisible=true;
+ try{legalTargetsVisible=localStorage.getItem('chess-studio-legal-targets')!=='false';}catch{}
+ function setLegalTargets(value){
+  legalTargetsVisible=!!value;try{localStorage.setItem('chess-studio-legal-targets',String(legalTargetsVisible));}catch{}
+  for(const el of document.querySelectorAll('.chess-board')){const cfg=configs.get(el);if(cfg)render(el,el.dataset.renderedFen,el.dataset.orientation,cfg.options);}
+  document.dispatchEvent(new CustomEvent('studio:legal-targets',{detail:{visible:legalTargetsVisible}}));
+ }
  function parseFen(fen){
   const out={};const ranks=String(fen||'').split(' ')[0].split('/');if(ranks.length!==8)return out;
   ranks.forEach((rank,row)=>{let i=0;for(const ch of rank){if(/[1-8]/.test(ch))i+=Number(ch);else if(i<8){out[FILES[i]+(8-row)]=ch;i++;}}});return out;
@@ -35,7 +42,7 @@
   const prev=animations.get(el)||{},pieces=parseFen(fen);
   const files=orientation==='white'?[...FILES]:[...FILES].reverse();
   const ranks=orientation==='white'?[8,7,6,5,4,3,2,1]:[1,2,3,4,5,6,7,8];
-  const targets=new Set(options.targets||[]),last=new Set(options.last||[]);
+  const targets=new Set(legalTargetsVisible?(options.targets||[]):[]),last=new Set(options.last||[]);
   const valid=options.legalMoves||[];
   // Selection and hint updates do not rebuild the 64 DOM nodes or reload images.
   if(el.dataset.renderedFen===fen && el.dataset.orientation===orientation && el.querySelectorAll('[data-square]').length===64){
@@ -169,5 +176,5 @@
   render(el,parts.join(' '),el.dataset.orientation,{...cfg.options,selected:null,targets:[],legalMoves:[],hintArrow:null,
     last:[from,to],lastUci:uci,quality:null});
  }
- window.ChessBoardPro={render,parseFen,promotion,point,arrowSvg,optimistic};
+ window.ChessBoardPro={render,parseFen,promotion,point,arrowSvg,optimistic,setLegalTargets,get legalTargetsVisible(){return legalTargetsVisible;}};
 })();

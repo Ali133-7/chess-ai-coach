@@ -7,6 +7,8 @@ except ImportError:fcntl=None
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 try:from . import encrypted_backup as backup
 except ImportError:import encrypted_backup as backup
+try:from . import live_maintenance
+except ImportError:import live_maintenance
 
 SERVICES={'studio','studio-worker','studio-sync','control-sync','mail-worker','daily-exercises'}
 def run(*args):return subprocess.check_output(args,text=True,stderr=subprocess.PIPE).strip()
@@ -98,6 +100,7 @@ def promote(cfg,image,commit,stage_only=False):
  shutil.copy2(compose,folder/'compose.before.yaml');(folder/'compose.before.yaml').chmod(0o600)
  record={'commit':commit,'image':image,'old_image':old_image,'timers':timers,'compose':str(compose),'services':services,'units':units,'database':databases['studio'],'require_admin_mfa':old_env.get('STUDIO_REQUIRE_ADMIN_MFA','false').lower()=='true'}
  (folder/'rollback-state.json').write_text(json.dumps(record));changed=False
+ game_gate=live_maintenance.enter(databases['studio'])
  try:
   for timer in timers:run('systemctl','stop',timer)
   for unit in units:run('systemctl','stop',unit)
@@ -145,9 +148,15 @@ def promote(cfg,image,commit,stage_only=False):
   dc('up','-d','--no-deps','--no-build',*services)
   raise
  finally:
-  for timer,was_active in timers.items():
-   if was_active:run('systemctl','start',timer)
+  try:
+   for timer,was_active in timers.items():
+    if was_active:run('systemctl','start',timer)
+  finally:live_maintenance.leave(databases['studio'],game_gate)
 def rollback(state_file):
+ state=json.loads(Path(state_file).read_text())
+ with live_maintenance.window(state['database']):return _rollback(state_file)
+
+def _rollback(state_file):
  state_file=Path(state_file);record=json.loads(state_file.read_text());folder=state_file.parent
  if not safe_rollback(record['old_image'],record['database'],record.get('require_admin_mfa',False)):raise ValueError('Previous image cannot safely enforce current MFA')
  compose=Path(record['compose'])

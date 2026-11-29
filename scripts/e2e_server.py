@@ -39,8 +39,9 @@ original_limit=app_module.ratelimit
 def fixture_limit(key,limit=6,window=900):return original_limit(key,limit*20 if key.startswith(('login:','login-ip:','ad-media:')) else limit,window)
 app_module.ratelimit=fixture_limit
 with core.connection() as db:
- for index in range(4):
-  uid=db.execute('INSERT INTO users(email,pass_hash,chess_username,role,created_at) VALUES(?,?,?,?,?)',(f'browser{index}@example.test',core.passhash('browser-fixture-only-password'),f'browser_fixture{index}','admin' if index==3 else 'user',core.now())).lastrowid
+ for index in range(12):
+  uid=db.execute('INSERT INTO users(email,pass_hash,chess_username,role,created_at) VALUES(?,?,?,?,?)',(f'browser{index}@example.test',core.passhash('browser-fixture-only-password'),f'browser_fixture{index}' if index<4 else None,'admin' if index==3 else 'user',core.now())).lastrowid
+  if index>=4:continue
   pgn='[Event "Disposable browser-test fixture"]\n[Result "1-0"]\n\n1. e4 e5 2. Nf3 Nc6 1-0'
   db.execute('INSERT INTO games(user_id,external_id,url,pgn,finished_at,white,black,result,created_at) VALUES(?,?,?,?,?,?,?,?,?)',(uid,'fixture','https://example.test/disposable-fixture',pgn,1,'Browser Fixture','Test Opponent','1-0',core.now()))
   gid=db.execute("INSERT INTO games(user_id,external_id,url,pgn,finished_at,white,black,result,created_at,stage) VALUES(?,?,?,?,?,?,?,?,?,'done')",(uid,'fixture-done','https://example.test/unscored-browser-fixture',pgn,2,f'browser_fixture{index}','Test Opponent','1-0',core.now())).lastrowid

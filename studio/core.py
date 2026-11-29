@@ -94,6 +94,15 @@ def setup():
   setup_diagnostics(db)
   from .account_security import setup as setup_accounts
   setup_accounts(db)
+  columns={r['name'] for r in db.execute('PRAGMA table_info(games)')}
+  if 'origin' not in columns:db.execute("ALTER TABLE games ADD COLUMN origin TEXT NOT NULL DEFAULT 'chess.com'")
+  if 'owner_color' not in columns:db.execute('ALTER TABLE games ADD COLUMN owner_color TEXT')
+  from .arena import setup as setup_arena
+  setup_arena(db)
+  from .local_assessment import setup as setup_local_assessment
+  setup_local_assessment(db)
+  from .local_table import setup as setup_table
+  setup_table(db)
 
 def passhash(password):
  salt=secrets.token_bytes(16)
@@ -139,7 +148,7 @@ def phase(board: chess.Board):
  nonpawn=sum(1 for p in board.piece_map().values() if p.piece_type not in (chess.PAWN,chess.KING))
  return 'endgame' if nonpawn<=5 else 'middlegame'
 
-OWN_MOVE_SQL = "((lower(g.white)=lower(u.chess_username) AND m.ply%2=1) OR (lower(g.black)=lower(u.chess_username) AND m.ply%2=0))"
+OWN_MOVE_SQL = "((g.owner_color='white' AND m.ply%2=1) OR (g.owner_color='black' AND m.ply%2=0) OR (g.owner_color IS NULL AND ((lower(g.white)=lower(u.chess_username) AND m.ply%2=1) OR (lower(g.black)=lower(u.chess_username) AND m.ply%2=0))))"
 
 def _lesson_candidates(db,user_id,categories,side='any'):
     if side not in ('any','white','black'):

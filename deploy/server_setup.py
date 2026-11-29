@@ -22,6 +22,8 @@ import urllib.request
 from pathlib import Path
 
 SOURCE = Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(SOURCE))
+from scripts import live_maintenance
 SERVICES = ['studio', 'studio-worker', 'studio-sync', 'control-sync']
 REPOSITORY = 'ghcr.io/ali133-7/chess-ai-coach'
 SUPPORTED = {'ubuntu': {'22.04', '24.04', '26.04'}, 'debian': {'12', '13'}}
@@ -108,6 +110,8 @@ def validate_args(args):
             raise ValueError('rollback requires --state pointing inside this installation\'s releases directory.')
     if args.command != 'install' and args.no_timers:
         raise ValueError('--no-timers is only an install option.')
+    if args.scheduled and args.command!='backup':
+        raise ValueError('--scheduled is only a backup option.')
 
 
 def source_revision(source):
@@ -123,7 +127,8 @@ def source_revision(source):
     if not re.fullmatch(r'[0-9a-f]{40}', commit):
         raise ValueError('Expected a full Git commit.')
     for name in ('Dockerfile', 'scripts/bootstrap_knowledge.py', 'scripts/promote_release.py',
-                 'deploy/setup_server.sh', 'deploy/requirements-server.lock'):
+                 'deploy/setup_server.sh', 'deploy/requirements-server.lock','scripts/live_maintenance.py',
+                 'studio/arena.py','studio/local_assessment.py','studio/local_table.py'):
         if not (source / name).is_file():
             raise ValueError('Source is missing required project files.')
     return commit
@@ -430,6 +435,11 @@ def install(args, state, commit, profile):
 
 
 def backup(root, state):
+    with live_maintenance.window(root / 'data/studio.sqlite3'):
+        return _backup(root,state)
+
+
+def _backup(root, state):
     resources(root, managed=True)  # Re-check after the build/import, before pausing writers.
     python = root / 'tools/bin/python'
     data = root / 'data'
@@ -463,10 +473,10 @@ def install_timer(root, state):
     timer = service.with_suffix('.timer')
     body = ('# Managed by Chess Studio server setup\n[Unit]\nDescription=Chess Studio encrypted backup and restore drill\n'
             'Requires=docker.service\nAfter=docker.service\n[Service]\nType=oneshot\nUMask=0077\n'
-            f'ExecStart=/bin/bash {root}/source/deploy/setup_server.sh backup --root {root} --apply\n'
+            f'ExecStart=/bin/bash {root}/source/deploy/setup_server.sh backup --root {root} --scheduled --apply\n'
             'TimeoutStartSec=2h\nNice=15\nIOSchedulingClass=idle\n')
     timer_body = ('# Managed by Chess Studio server setup\n[Unit]\nDescription=Daily Chess Studio backup\n'
-                  '[Timer]\nOnCalendar=*-*-* 04:15:00 UTC\nRandomizedDelaySec=30m\nPersistent=true\n'
+                  '[Timer]\nOnCalendar=*-*-* *:00,30:00 UTC\nRandomizedDelaySec=120\nPersistent=true\n'
                   '[Install]\nWantedBy=timers.target\n')
     for path, value in ((service, body), (timer, timer_body)):
         if path.exists() and path.read_text() != value:
@@ -527,6 +537,7 @@ def parser():
     cli.add_argument('--port', type=int, default=8001)
     cli.add_argument('--domain', default='')
     cli.add_argument('--no-timers', action='store_true', help='Use an external backup scheduler; no systemd writes.')
+    cli.add_argument('--scheduled', action='store_true', help='Backup scheduler: at most daily; defer rather than interrupt live games.')
     cli.add_argument('--apply', action='store_true', help='Required for all mutations; default is inspection/plan only.')
     cli.add_argument('--image')
     cli.add_argument('--commit')
@@ -602,7 +613,17 @@ def main(argv=None):
         if args.command == 'install':
             return install(args, state, commit, profile)
         if args.command == 'backup':
-            return backup(root, state)
+            if args.scheduled:
+                for receipt in sorted((root/'backups').glob('*.receipt.json'),key=lambda p:p.stat().st_mtime,reverse=True)[:3]:
+                    try:
+                        record=json.loads(receipt.read_text())
+                        if record.get('restore_drill',{}).get('verified') and Path(record['file']).is_file() and time.time()-receipt.stat().st_mtime<86400:
+                            return {'backup_due':False,'services_paused':False,'reason':'verified_backup_within_24_hours'}
+                    except (OSError,ValueError,KeyError):pass
+            try:return backup(root, state)
+            except live_maintenance.LiveGamesBusy:
+                if args.scheduled:return {'backup_deferred':True,'services_paused':False,'reason':'active_live_games','backup_created':False}
+                raise
         if args.command == 'upgrade':
             return upgrade(root, state, args)
         if args.command == 'rollback':

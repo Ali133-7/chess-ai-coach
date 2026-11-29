@@ -34,6 +34,7 @@ def update_game(gid,uid=None):
   if previous and previous[0]==fingerprint:return False
  username=(g['chess_username'] or '').casefold()
  color=chess.WHITE if username and username==g['white'].casefold() else chess.BLACK if username and username==g['black'].casefold() else None
+ if g['owner_color'] in ('white','black'):color=g['owner_color']=='white'
  if color is None:raise HTTPException(409,'Linked username does not identify a side in this game')
  game,positions=core.game_moves_from_pgn(g['pgn']);board=game.board();by_ply={r['ply']:r for r in rows}
  counts=Counter();observations=[]

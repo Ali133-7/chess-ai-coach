@@ -4,7 +4,7 @@ const S={me:null,csrf:'',view:'home',dashboard:null,games:[],filter:'all',scope:
  scenario:null,scenarioStep:0,practicing:false,practiceTrail:[],selected:null,lesson:null,lessonSelect:null,lessonHintArrow:null,lessonSide:'any',lessonPlan:null,lessonResult:null,lessonReveal:false,lessonMode:'original',lessonScenarioIndex:-1,lessonStep:0,lessonPracticeTrail:[],lessonPracticeFen:null,lessonPracticeLegal:[],lessonSequence:0,busy:false};
 const LABELS={book:'من الكتاب',brilliant:'مدهشة',excellent:'ممتازة',good:'جيدة',weak:'ضعيفة',missed:'ضياع فرصة',mistake:'خطأ',blunder:'خطأ فادح',unrated:'غير مُقيّمة'};
 const SYMBOLS={book:'▣',brilliant:'!!',excellent:'!',good:'✓',weak:'?!',missed:'○',mistake:'?',blunder:'??',unrated:'–'};
-const titles={billing:'الخطط والاشتراك',learning:'مساري التعليمي',knowledge:'مركز المعرفة والتحليل',play:'العب وتعلّم',home:'الرئيسية',games:'المباريات والتحليل',grades:'تقييمات النقلات',course:'مسار التطوير',settings:'إعداداتي',admin:'إدارة المنصة'};
+const titles={arena:'اللعب المباشر',assessment:'اختبار مستواي',billing:'الخطط والاشتراك',learning:'مساري التعليمي',knowledge:'مركز المعرفة والتحليل',play:'العب وتعلّم',home:'الرئيسية',games:'المباريات والتحليل',grades:'تقييمات النقلات',course:'مسار التطوير',settings:'إعداداتي',admin:'إدارة المنصة'};
 const ESC={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 const esc=text=>String(text??'').replace(/[&<>"']/g,x=>ESC[x]);
 const fmtDate=x=>new Date(x*1000).toLocaleDateString(window.I18n?.locale||'ar-IQ',{year:'numeric',month:'short',day:'numeric'});
@@ -30,8 +30,8 @@ async function rawRequest(path,{method='GET',body,signal}={}){
 async function boot(){try{S.me=await request('/me');S.csrf=S.me.csrf;showApp();}catch{showAuth();}}
 function showAuth(){S.csrf='';S.review=null;S.lesson=null;S.dashboard=null;S.games=[];window.StudioRequests?.invalidate();document.dispatchEvent(new CustomEvent('studio:session',{detail:{id:null}}));$('auth-screen').hidden=false;$('workspace').hidden=true;}
 function showApp(){if(window.AccountSecurity?.hasLink()){S.me=null;showAuth();return;}document.dispatchEvent(new CustomEvent('studio:session',{detail:{id:S.me.id}}));$('auth-screen').hidden=true;$('workspace').hidden=false;$('admin-nav').hidden=S.me.role!=='admin';
- $('current-player').textContent=S.me.chess_username||'اربط حساب Chess.com';setTheme(S.me.theme);document.body.dataset.board=S.me.board_theme||'classic';
- switchView(!S.me.chess_username?'settings':'home');}
+ $('current-player').textContent=S.me.display_name||S.me.chess_username||'لاعب محلي';setTheme(S.me.theme);document.body.dataset.board=S.me.board_theme||'classic';
+ switchView('home');}
 function setTheme(theme){const value=theme==='system'?(matchMedia('(prefers-color-scheme: light)').matches?'light':'dark'):theme;
  document.body.dataset.theme=value;$('theme-toggle').textContent=value==='light'?'☾':'☀';}
 let registerMode=false;
@@ -71,14 +71,14 @@ async function loadRatingTrend(){
 }
 function showRatings(items){const r=items||[];
  $('ratings').innerHTML=r.length?r.map(x=>`<div class="rating-card"><small>${esc(x.format.toUpperCase())} · Chess.com</small><strong>${esc(x.rating??'—')}</strong><small>الأعلى ${esc(x.best??'—')} · ${esc(x.wins||0)} فوز</small></div>`).join(''):
- '<p class="muted">بانتظار استيراد التصنيفات المنشورة من Chess.com.</p>';}
+ '<p class="muted">ربط Chess.com اختياري. يمكنك تقييم مستواك واللعب بحساب المنصة.</p>';}
 function gameEntry(x){return `<div class="game-card" data-open-game="${Number(x.id)}" role="button" tabindex="0"><div class="game-card-main">${window.GamePlayers.card(x,S.me?.chess_username)}<small class="game-card-meta">${fmtDate(x.finished_at)} · ${esc(x.stage==='done'?'تحليل عميق جاهز':x.stage==='running'?'جارٍ التحليل':x.stage==='error'?'خطأ في التحليل':x.stage==='cancelled'?'أُلغي التحليل — يمكن استئنافه':'قيد الانتظار')}</small></div>${x.grade_count==null?'':`<div class="game-card-analysis">${esc(x.grade_count)}<small>${window.I18n?.lang==='en'?'Matching moves':'نقلات مطابقة'}</small></div>`}</div>`;}
 async function loadHome(){try{const d=await request('/dashboard?summary_only=true');S.dashboard=d;
- const g=d.games;$('summary').innerHTML=stat(g.total||0,'مباراة مستوردة')+stat(g.done||0,'مباراة محللة')+stat(g.pending||0,'بانتظار التحليل')+stat(d.lessons_passed+' / '+d.lessons_total,'دروس مجتازة');
+ const g=d.games;$('summary').innerHTML=stat(g.total||0,window.I18n?.lang==='en'?'Saved games':'مباراة محفوظة')+stat(g.done||0,'مباراة محللة')+stat(g.pending||0,'بانتظار التحليل')+stat(d.lessons_passed+' / '+d.lessons_total,'دروس مجتازة');
  showRatings(d.ratings);loadRatingTrend();const done=Number(g.done||0),total=Number(g.total||0);const pct=total?100*done/total:0;
  $('queue').innerHTML=`<div class="between"><strong>${done} / ${total} مباراة</strong><small>${pct.toFixed(1)}%</small></div><progress class="progress" max="100" value="${pct}"></progress><p class="tiny muted">التحليل في السيرفر يستمر حتى بعد إغلاق المتصفح. قد يستغرق وقتاً طويلاً مع 120 ثانية لكل وضعية.</p>`;
  $('course-short').innerHTML=`<p>اجتزت ${d.lessons_passed} من أصل ${d.lessons_total} دروس.</p><button data-view="course">ابدأ المسار الدراسي</button>`;
- $('recent-games').innerHTML=d.recent.length?d.recent.slice(0,3).map(gameEntry).join(''):'<p class="muted">اربط حساب Chess.com لبدء الاستيراد التلقائي.</p>';
+ $('recent-games').innerHTML=d.recent.length?d.recent.slice(0,3).map(gameEntry).join(''):'<p class="muted">ابدأ مباراة مباشرة أو تدريباً. ربط Chess.com اختياري لاستيراد أرشيفك.</p>';
  }catch(e){if(e.name!=='AbortError')toast(e.message);}}
 $('refresh').addEventListener('click',loadHome);
 function filterButton(g){return `<button class="${S.filter===g?'active':''}" data-grade-filter="${g}">${g==='all'?'جميع النقلات':LABELS[g]}</button>`;}
@@ -102,8 +102,8 @@ async function openGame(id){const seq=++reviewReadSequence,owner=S.me?.id;try{S.
  }catch(e){if(e.name!=='AbortError')toast(e.message);}}
 function renderPerGameStats(){
  const r=S.review;if(!r)return;
- const ownWhite=(r.white||'').toLowerCase()===(S.me.chess_username||'').toLowerCase();
- const mine=r.moves.filter(m=>(m.ply%2===1)===ownWhite&&m.loss_cp!==undefined&&m.loss_cp!==null);
+ const mySide=window.GamePlayers.sideFor(r,S.me.chess_username),ownWhite=mySide==='white';
+ const mine=mySide?r.moves.filter(m=>(m.ply%2===1)===ownWhite&&m.loss_cp!==undefined&&m.loss_cp!==null):[];
  const acpl=mine.length?mine.reduce((sum,m)=>sum+Number(m.loss_cp),0)/mine.length:null;
  const accuracy=mine.length?mine.reduce((sum,m)=>sum+Math.exp(-Number(m.loss_cp)/250)*100,0)/mine.length:null;
  const counts={};for(const m of r.moves)counts[m.grade||'unrated']=(counts[m.grade||'unrated']||0)+1;
@@ -411,7 +411,7 @@ function showSettings(){loadAnalysisSpeed();const m=S.me;$('account-email').text
 async function saveSettings(silent=false){const data={chess_username:$('chess-username').value.trim(),theme:$('theme').value,
  board_theme:$('board-theme').value,target_rating:Number($('target-rating').value),rating_format:$('rating-format').value};
  try{const d=await request('/settings',{method:'PUT',body:data});S.me=await request('/me');setTheme(S.me.theme);document.body.dataset.board=S.me.board_theme;
- $('current-player').textContent=S.me.chess_username||'لم يُربط حساب Chess.com';if(!silent)toast(d.archive_reimport==='pending'?'حُفظت الإعدادات. يبدأ الاستيراد الجديد في الخلفية.':'تم حفظ الإعدادات');}
+ $('current-player').textContent=S.me.display_name||S.me.chess_username||'لاعب محلي';if(!silent)toast(d.archive_reimport==='pending'?'حُفظت الإعدادات. يبدأ الاستيراد الجديد في الخلفية.':'تم حفظ الإعدادات');}
  catch(e){toast(e.message);}}
 $('settings-form').addEventListener('submit',e=>{e.preventDefault();saveSettings();});
 const ANALYSIS_SPEED_PRESETS={turbo:[1,1],fast:[3,2],balanced:[10,2],detailed:[30,3],deep:[120,3]};

@@ -49,6 +49,8 @@ jobs:
             modules: test_control_center test_advertising test_google_play test_database_export test_security_review
           - group: analysis-and-adaptation
             modules: test_analysis_runtime test_analysis_engine test_adaptive_grounding
+          - group: live-play-and-local-assessment
+            modules: test_arena
           - group: reliability-and-security
             modules: test_account_security test_reliability_analysis test_encrypted_backup test_release_promotion test_server_setup
     env:
