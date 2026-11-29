@@ -24,6 +24,9 @@ class LessonsFixedTests(unittest.TestCase):
         INSERT INTO moves VALUES(103,1,'d2d4','rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
              'a3','blunder',900,'[]');
         """)
+        # The production startup adds this nullable identity column. Existing
+        # imported rows retain NULL and must keep the original username fallback.
+        self.db.execute('ALTER TABLE games ADD COLUMN owner_color TEXT')
     def tearDown(self):self.db.close()
     def test_explicit_side(self):
         white=choose_lesson_position(self.db,1,'01','white')
@@ -39,6 +42,12 @@ class LessonsFixedTests(unittest.TestCase):
     def test_scope_does_not_show_other_users(self):
         row=choose_lesson_position(self.db,1,'01','white')
         self.assertEqual(row['game_id'],101)
+    def test_local_game_side_does_not_need_a_chesscom_username(self):
+        self.db.execute('UPDATE users SET chess_username=NULL WHERE id=1')
+        self.db.execute("UPDATE games SET owner_color='white' WHERE id=101")
+        self.db.execute("UPDATE games SET owner_color='black' WHERE id=102")
+        self.assertEqual(choose_lesson_position(self.db,1,'01','white')['game_id'],101)
+        self.assertEqual(choose_lesson_position(self.db,1,'01','black')['game_id'],102)
     def test_saved_alternative_accepted_when_close(self):
         board=chess.Board()
         row={'best_uci':'e2e4','lines_json':'[{"uci":"e2e4","eval":20},{"uci":"d2d4","eval":0}]'}
