@@ -4,6 +4,8 @@
 (function(){
  const FILES='abcdefgh';
  const names={K:'ملك أبيض',Q:'وزير أبيض',R:'قلعة بيضاء',B:'فيل أبيض',N:'حصان أبيض',P:'بيدق أبيض',k:'ملك أسود',q:'وزير أسود',r:'قلعة سوداء',b:'فيل أسود',n:'حصان أسود',p:'بيدق أسود'};
+ const enNames={K:'White king',Q:'White queen',R:'White rook',B:'White bishop',N:'White knight',P:'White pawn',k:'Black king',q:'Black queen',r:'Black rook',b:'Black bishop',n:'Black knight',p:'Black pawn'};
+ const squareLabel=(sq,piece)=>sq+(piece?' '+(window.I18n?.lang==='en'?enNames[piece]:names[piece]):window.I18n?.lang==='en'?' empty':' فارغ');
  const asset={K:'wK',Q:'wQ',R:'wR',B:'wB',N:'wN',P:'wP',k:'bK',q:'bQ',r:'bR',b:'bB',n:'bN',p:'bP'};
  const configs=new WeakMap(),animations=new WeakMap();
  let legalTargetsVisible=true;
@@ -48,6 +50,7 @@
   if(el.dataset.renderedFen===fen && el.dataset.orientation===orientation && el.querySelectorAll('[data-square]').length===64){
    for(const btn of el.querySelectorAll('[data-square]')){
     const sq=btn.dataset.square;
+    btn.setAttribute('aria-label',squareLabel(sq,pieces[sq]));
     btn.classList.toggle('selected',options.selected===sq);
     btn.classList.toggle('target',targets.has(sq));
     btn.classList.toggle('last',last.has(sq));
@@ -73,7 +76,7 @@
    const button=document.createElement('button');button.type='button';button.dataset.square=sq;
    button.className='square '+(((FILES.indexOf(file)+rank)%2===0)?'light':'dark')+
     (options.selected===sq?' selected':'')+(targets.has(sq)?' target':'')+(last.has(sq)?' last':'')+(piece?' occupied':'');
-   button.setAttribute('aria-label',sq+(piece?' '+names[piece]:' فارغ')+(grade&&sq===gradedSquare?' · نقلة '+grade.label:''));
+   button.setAttribute('aria-label',squareLabel(sq,piece)+(grade&&sq===gradedSquare?' · '+grade.label:''));
    button.setAttribute('role','gridcell');
    if(piece){const img=document.createElement('img');img.className='piece piece-3d';img.alt='';img.draggable=false;img.src='/assets/pieces/'+asset[piece]+'.png';button.append(img);}
    if(grade&&sq===gradedSquare){const mark=document.createElement('span');mark.className='piece-grade grade-'+gradeCode;mark.title='جودة النقلة: '+grade.label;mark.setAttribute('aria-label',grade.label);mark.textContent=grade.symbol;button.append(mark);}
@@ -177,4 +180,5 @@
     last:[from,to],lastUci:uci,quality:null});
  }
  window.ChessBoardPro={render,parseFen,promotion,point,arrowSvg,optimistic,setLegalTargets,get legalTargetsVisible(){return legalTargetsVisible;}};
+ document.addEventListener('languagechange',()=>{for(const el of document.querySelectorAll('.chess-board')){const cfg=configs.get(el);if(cfg)render(el,el.dataset.renderedFen,el.dataset.orientation,cfg.options);}});
 })();

@@ -18,6 +18,7 @@ test('local account opens home, assessment resumes and board markers can be hidd
  await page.locator(`#assessment-board [data-square="${source}"]`).click();await expect(page.locator('#assessment-board .target')).toHaveCount(0);
  await go(page,'settings');await page.locator('#view-settings [data-legal-targets]').check();await go(page,'assessment');await fits(page);
  await page.locator('.topbar .language-select').selectOption('en');await expect(page.locator('#assessment-heading')).toHaveText('Assess my skills');
+ await expect(page.locator('#assessment-board [aria-label*="king"]')).toHaveCount(2);
 });
 
 test('same-device game records every move and replays in the review modal',async({page},info)=>{
