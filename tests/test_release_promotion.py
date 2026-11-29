@@ -11,10 +11,10 @@ class ReleaseTests(unittest.TestCase):
  def test_first_native_upgrade_holds_gate_before_arena_tables_exist(self):
   with tempfile.TemporaryDirectory() as td:
    path=Path(td)/'legacy.sqlite3'
-   with sqlite3.connect(path) as db:db.execute('CREATE TABLE app_config(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+   with closing(sqlite3.connect(path)) as db,db:db.execute('CREATE TABLE app_config(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
    with live_maintenance.window(path):
-    with sqlite3.connect(path) as db:self.assertIsNotNone(db.execute('SELECT value FROM app_config WHERE key=?',(live_maintenance.KEY,)).fetchone())
-   with sqlite3.connect(path) as db:self.assertEqual(db.execute('SELECT count(*) FROM app_config').fetchone()[0],0)
+    with closing(sqlite3.connect(path)) as db:self.assertIsNotNone(db.execute('SELECT value FROM app_config WHERE key=?',(live_maintenance.KEY,)).fetchone())
+   with closing(sqlite3.connect(path)) as db:self.assertEqual(db.execute('SELECT count(*) FROM app_config').fetchone()[0],0)
  def test_digest_and_commit_must_match_allowlisted_repository(self):
   image='ghcr.io/ali133-7/chess-ai-coach@sha256:'+'a'*64
   release.validate_image(image,'b'*40,'ghcr.io/ali133-7/chess-ai-coach')

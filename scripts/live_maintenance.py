@@ -2,7 +2,7 @@
 import secrets
 import sqlite3
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager,closing
 from pathlib import Path
 
 KEY='arena_maintenance_gate'
@@ -15,7 +15,7 @@ class LiveGamesBusy(RuntimeError):
 def enter(database):
     database=Path(database)
     if not database.exists():return None
-    with sqlite3.connect(database,timeout=15) as db:
+    with closing(sqlite3.connect(database,timeout=15)) as db, db:
         if not db.execute("SELECT 1 FROM sqlite_master WHERE name='app_config'").fetchone():return None
         db.execute('BEGIN IMMEDIATE')
         has_arena=db.execute("SELECT 1 FROM sqlite_master WHERE name='arena_games'").fetchone()
@@ -31,7 +31,7 @@ def enter(database):
 
 def leave(database,token):
     if token is None:return
-    with sqlite3.connect(database,timeout=15) as db:
+    with closing(sqlite3.connect(database,timeout=15)) as db, db:
         db.execute('DELETE FROM app_config WHERE key=? AND value=?',(KEY,token))
 
 
