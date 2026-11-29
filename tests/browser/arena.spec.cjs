@@ -2,7 +2,7 @@ const {test,expect}=require('@playwright/test');
 const projects=['phone320','phone390','tablet','desktop'];
 const password='browser-fixture-only-password';
 async function login(page,index){const response=await page.request.post('/api/auth/login',{data:{email:`browser${index}@example.test`,password}});expect(response.ok()).toBeTruthy();await page.goto('/');await expect(page.locator('#workspace')).toBeVisible();}
-async function go(page,view){await page.evaluate(view=>switchView(view),view);await expect(page.locator('#view-'+view)).toBeVisible();}
+async function go(page,view){await expect(page.locator('#workspace')).toBeVisible();await page.evaluate(view=>switchView(view),view);await expect(page.locator('#view-'+view)).toBeVisible();}
 async function fits(page){expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();}
 async function move(page,uci){const board=page.locator('#arena-board');const before=await board.getAttribute('data-rendered-fen');await board.locator(`[data-square="${uci.slice(0,2)}"]`).click();await board.locator(`[data-square="${uci.slice(2,4)}"]`).click();await expect(board).not.toHaveAttribute('data-rendered-fen',before);}
 test.beforeEach(async({page},info)=>{page.browserErrors=[];page.on('pageerror',e=>page.browserErrors.push(e.message));await login(page,4+2*projects.indexOf(info.project.name));});
